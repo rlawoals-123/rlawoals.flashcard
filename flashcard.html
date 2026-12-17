@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>내 자료로 만드는 빈칸 카드</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "Malgun Gothic", sans-serif; max-width: 640px; margin: 0 auto; padding: 20px; background: #f7f7f9; color: #222; }
+  h2 { text-align: center; }
+  .screen { display: none; }
+  .screen.active { display: block; }
+  .box { background: #fff; border-radius: 12px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,.08); margin-bottom: 16px; }
+  .hint { font-size: 13px; color: #666; line-height: 1.6; }
+  textarea { width: 100%; height: 240px; padding: 12px; font-size: 15px; line-height: 1.7; border: 1px solid #ccc; border-radius: 8px; resize: vertical; font-family: inherit; }
+  input[type="text"] { padding: 12px; font-size: 16px; width: 100%; border: 1px solid #ccc; border-radius: 8px; }
+  button { padding: 12px 20px; font-size: 15px; cursor: pointer; border: none; border-radius: 8px; background: #4a6cf7; color: #fff; font-weight: bold; }
+  button:disabled { background: #bbb; cursor: default; }
+  button.sub { background: #eee; color: #333; }
+  button.warn { background: #e63946; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .card { border: 2px solid #4a6cf7; border-radius: 12px; padding: 28px 20px; min-height: 110px; font-size: 19px; line-height: 1.7; text-align: center; display: flex; align-items: center; justify-content: center; white-space: pre-wrap; }
+  .blank { color: #e63946; font-weight: bold; letter-spacing: 2px; }
+  #feedback { font-weight: bold; text-align: center; margin-top: 12px; height: 26px; font-size: 16px; }
+  .correct { color: #1a9e4b; } .wrong { color: #e63946; }
+  #progress { text-align: center; color: #666; font-size: 14px; margin-bottom: 8px; }
+  #status { font-size: 14px; color: #4a6cf7; margin-top: 10px; min-height: 20px; }
+  #finalMsg { text-align: center; font-size: 18px; padding: 20px; line-height: 1.8; }
+  .answerReveal { color: #1a9e4b; font-weight: bold; }
+</style>
+</head>
+<body>
+
+<h2>📚 내 자료로 만드는 빈칸 카드</h2>
+
+<!-- 1단계: 업로드 -->
+<div class="screen active" id="screen-upload">
+  <div class="box">
+    <p class="hint">
+      <b>지원 형식:</b> Word(.docx), 텍스트(.txt), PDF, 이미지(.jpg/.png 등)<br>
+      파일을 올리면 글자를 추출합니다. 이미지·스캔 PDF는 OCR이라 시간이 걸리고 오타가 있을 수 있어요.
+    </p >
+    <input type="file" id="fileInput" accept=".docx,.txt,.pdf,.jpg,.jpeg,.png,.webp,.bmp">
+    <div id="status"></div>
+    <div class="row">
+      <button class="sub" id="loadSavedBtn" onclick="loadSaved()">저장된 내용 불러오기</button>
+      <button class="sub" onclick="show('screen-edit')">직접 입력하기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 2단계: 편집 -->
+<div class="screen" id="screen-edit">
+  <div class="box">
+    <p class="hint">
+      아래는 추출된 텍스트입니다. <b>외우고 싶은 부분을 대괄호 [ ]로 감싸세요.</b><br>
+      예) 대한민국의 수도는 [서울]이다.<br>
+      한 줄에 빈칸이 여러 개여도 됩니다(순서대로 채점). 빈칸이 없는 줄은 카드로 만들지 않습니다.
+    </p >
+    <textarea id="editText"></textarea>
+    <div class="row">
+      <button class="sub" onclick="autoBlank()">자동 가리기(줄 끝 단어)</button>
+      <button onclick="buildCards()">카드 생성 →</button>
+      <button class="sub" onclick="saveDraft()">임시 저장</button>
+    </div>
+    <div id="editStatus" class="hint" style="margin-top:8px;"></div>
+  </div>
+</div>
+
+<!-- 3단계: 퀴즈 -->
+<div class="screen" id="screen-quiz">
+  <div id="progress"></div>
+  <div class="card" id="question"></div>
+  <div class="box" style="margin-top:16px;">
+    <input type="text" id="answerInput" placeholder="정답 입력 후 Enter" autocomplete="off">
+    <div class="row">
+      <button id="checkBtn" onclick="checkAnswer()">확인</button>
+      <button class="warn" id="revealBtn" onclick="revealAnswer()" style="display:none;">정답 보기</button>
+      <button class="sub" id="nextBtn" onclick="nextCard()" style="display:none;">다음 →</button>
+      <button class="sub" onclick="restart()">처음부터</button>
+    </div>
+    <div id="feedback"></div>
+  </div>
+</div>
+
+<!-- 완료 -->
+<div class="screen" id="screen-done">
+  <div class="box" id="finalMsg"></div>
+  <div class="row" style="justify-content:center;">
+    <button id="retryWrongBtn" onclick="retryWrong()" style="display:none;">틀린 카드만 다시 풀기</button>
+    <button onclick="restart()">전체 다시 풀기</button>
+    <button class="sub" onclick="backToEdit()">내용 수정</button>
+  </div>
+</div>
+
+<!-- 라이브러리 -->
+<script src="https://cdn.jsdelivr.net/npm/mammoth@1.6.0/mammoth.browser.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+
+<script>
+/* ---------- 상태 ---------- */
+let cards = [];
+let queue = [];
+let qPos = 0;
+let current = null;
+let correctCount = 0;
+let wrongSet = new Set();
+let answered = false;
+
+const LS_KEY = 'flashcard_draft_v2';
+
+/* ---------- 화면 전환 ---------- */
+function show(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+}
+
+/* ---------- 1단계: 파일 처리 ---------- */
+const fileInput = document.getElementById('fileInput');
+const statusEl = document.getElementById('status');
+
+fileInput.addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  statusEl.textContent = '처리 중... 잠시만 기다려 주세요.';
+  try {
+    const text = await extractText(file);
+    if (!text || !text.trim()) {
+      statusEl.textContent = '텍스트를 추출하지 못했습니다. 다른 파일을 시도해 보세요.';
+      return;
+    }
+    document.getElementById('editText').value = text.trim();
+    document.getElementById('editStatus').textContent = '';
+    statusEl.textContent = '';
+    show('screen-edit');
+  } catch (err) {
+    console.error(err);
+    statusEl.textContent = '오류: ' + err.message;
+  } finally {
+    fileInput.value = '';
+  }
+});
+
+async function extractText(file) {
+  const ext = file.name.split('.').pop().toLowerCase();
+  if (ext === 'txt') return await file.text();
+  if (ext === 'docx') {
+    const arrayBuffer = await file.arrayBuffer();
+    const result = await mammoth.extractRawText({ arrayBuffer });
+    return result.value;
+  }
+  if (ext === 'pdf') return await extractPdf(file);
+  if (['jpg','jpeg','png','webp','bmp'].includes(ext)) return await ocrImage(file);
+  throw new Error('지원하지 않는 형식입니다: ' + ext);
+}
+
+async function extractPdf(file) {
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+  const buf = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  let all = '';
+  for (let i = 1; i <= pdf.numPages; i++) {
+    statusEl.textContent = `PDF ${i}/${pdf.numPages} 페이지 처리 중...`;
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    const pageText = content.items.map(it => it.str).join(' ');
+    if (pageText.trim().length > 5) {
+      all += pageText + '\n';
+    } else {
+      statusEl.textContent = `PDF ${i}/${pdf.numPages} 페이지 OCR 중...`;
+      all += (await ocrPdfPage(page)) + '\n';
+    }
+  }
+  return all;
+}
+
+async function ocrPdfPage(page) {
+  const viewport = page.getViewport({ scale: 2 });
+  const canvas = document.createElement('canvas');
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
+  await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+  const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+  return await ocrImage(blob);
+}
+
+async function ocrImage(fileOrBlob) {
+  statusEl.textContent = '이미지 글자 인식(OCR) 중... 처음엔 시간이 걸려요.';
+  const { data } = await Tesseract.recognize(fileOrBlob, 'chi_sim+eng+kor', {
+    logger: m => {
+      if (m.status === 'recognizing text') {
+        statusEl.textContent = `OCR 진행률: ${Math.round(m.progress * 100)}%`;
+      }
+    }
+  });
+  return data.text;
+}
+
+/* ---------- 2단계: 편집 & 카드 생성 ---------- */
+function autoBlank() {
+  const ta = document.getElementById('editText');
+  const lines = ta.value.split('\n').map(line => {
+    const t = line.trim();
+    if (!t || t.includes('[')) return line;
+    const idx = t.lastIndexOf(' ');
+    if (idx <= 0) return line;
+    return t.slice(0, idx) + ' [' + t.slice(idx + 1) + ']';
+  });
+  ta.value = lines.join('\n');
+  document.getElementById('editStatus').textContent =
+    '줄 끝 단어를 [ ]로 감쌌습니다. 필요하면 직접 수정하세요.';
+}
+
+function buildCards() {
+  const text = document.getElementById('editText').value;
+  const lines = text.split('\n');
+  cards = [];
+  let skipped = 0;
+
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const matches = [...line.matchAll(/\[(.+?)\]/g)];
+    if (matches.length === 0) { skipped++; continue; }
+
+    const answers = matches.map(m => m[1].trim());
+    const question = line.replace(/\[(.+?)\]/g, '____').trim();
+    cards.push({ question, answers });
+  }
+
+  if (cards.length === 0) {
+    document.getElementById('editStatus').textContent =
+      '카드가 없습니다. 외우고 싶은 부분을 [ ]로 감싸 주세요.';
+    return;
+  }
+  document.getElementById('editStatus').textContent =
+    `${cards.length}개의 카드를 만들었습니다. (빈칸 없는 줄 ${skipped}개 제외)`;
+
+  saveDraft(true);
+  startQuiz();
+}
+
+/* ---------- localStorage ---------- */
+function saveDraft(silent) {
+  try {
+    const draft = {
+      text: document.getElementById('editText').value,
+      cards,
+      savedAt: Date.now()
+    };
+    localStorage.setItem(LS_KEY, JSON.stringify(draft));
+    if (!silent) {
+      document.getElementById('editStatus').textContent = '임시 저장했습니다. ✅';
+    }
+  } catch (e) {
+    console.warn('저장 실패', e);
+  }
+}
+
+function loadSaved() {
+  const raw = localStorage.getItem(LS_KEY);
+  if (!raw) {
+    statusEl.textContent = '저장된 내용이 없습니다.';
+    return;
+  }
+  try {
+    const draft = JSON.parse(raw);
+    document.getElementById('editText').value = draft.text || '';
+    cards = draft.cards || [];
+    const when = new Date(draft.savedAt).toLocaleString();
+    document.getElementById('editStatus').textContent =
+      `저장된 내용을 불러왔습니다. (${when}, 카드 ${cards.length}개)`;
+    show('screen-edit');
+  } catch (e) {
+    statusEl.textContent = '저장된 내용을 읽을 수 없습니다.';
+  }
+}
+
+/* ---------- 3단계: 퀴즈 ---------- */
+function startQuiz() {
+  queue = cards.map((_, i) => i);
+  qPos = 0;
+  correctCount = 0;
+  wrongSet.clear();
+  show('screen-quiz');
+  renderCard();
+}
+
+function renderCard() {
+  if (qPos >= queue.length) { finish(); return; }
+  current = cards[queue[qPos]];
+  answered = false;
+
+  document.getElementById('progress').textContent =
+    `${qPos + 1} / ${queue.length}   (정답 ${correctCount})`;
+
+  let blankIdx = 0;
+  document.getElementById('question').innerHTML = escapeHtml(current.question)
+    .replace(/____/g, () => {
+      blankIdx++;
+      const label = current.answers.length > 1 ? `____(${blankIdx})` : '____';
+      return `<span class="blank">${label}</span>`;
+    });
+
+  const inp = document.getElementById('answerInput');
+  inp.value = '';
+  inp.disabled = false;
+  inp.focus();
+
+  document.getElementById('feedback').textContent = '';
+  document.getElementById('feedback').className = '';
+  document.getElementById('checkBtn').disabled = false;
+  document.getElementById('checkBtn').style.display = '';
+  document.getElementById('revealBtn').style.display = 'none';
+  document.getElementById('nextBtn').style.display = 'none';
+}
+
+function escapeHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function normalize(s) {
+  return s.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function isCorrect(userInput) {
+  const ans = current.answers;
+  if (ans.length === 1) {
+    return normalize(userInput) === normalize(ans[0]);
+  }
+  const parts = userInput.split(/[,，]/).map(p => p.trim()).filter(Boolean);
+  if (parts.length !== ans.length) return false;
+  return parts.every((p, i) => normalize(p) === normalize(ans[i]));
+}
+
+function checkAnswer() {
+  const inp = document.getElementById('answerInput');
+  const user = inp.value;
+  if (!user.trim() || answered) return;
+
+  const fb = document.getElementById('feedback');
+
+  if (isCorrect(user)) {
+    answered = true;
+    fb.textContent = '✅ 정답입니다!';
+    fb.className = 'correct';
+    correctCount++;
+    inp.disabled = true;
+    document.getElementById('checkBtn').disabled = true;
+    setTimeout(() => { qPos++; renderCard(); }, 700);
+  } else {
+    wrongSet.add(queue[qPos]);
+    fb.textContent = '❌ 틀렸습니다. 다시 시도하거나 "정답 보기"를 누르세요.';
+    fb.className = 'wrong';
+    inp.value = '';
+    inp.focus();
+    document.getElementById('revealBtn').style.display = '';
+  }
+}
+
+function revealAnswer() {
+  if (answered) return;
+  answered = true;
+  wrongSet.add(queue[qPos]);
+
+  const fb = document.getElementById('feedback');
+  const ansText = current.answers.map(a => escapeHtml(a)).join(', ');
+  fb.innerHTML = `정답: <span class="answerReveal">${ansText}</span>`;
+  fb.className = '';
+
+  document.getElementById('answerInput').disabled = true;
+  document.getElementById('checkBtn').style.display = 'none';
+  document.getElementById('revealBtn').style.display = 'none';
+  document.getElementById('nextBtn').style.display = '';
+}
+
+function nextCard() {
+  qPos++;
+  renderCard();
+}
+
+document.getElementById('answerInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    if (answered) nextCard();
+    else checkAnswer();
+  }
+});
+
+function finish() {
+  show('screen-done');
+  const total = queue.length;
+  const wrongCount = wrongSet.size;
+  document.getElementById('finalMsg').innerHTML =
+    `🎉 모든 카드를 확인했습니다!<br><br>
+     전체 ${total}개 중 <b>${correctCount}개</b>를 한 번에 맞혔습니다.<br>
+     ${wrongCount > 0 ? `틀린 카드: <b>${wrongCount}개</b>` : '모두 맞혔어요! 👏'}`;
+
+  const btn = document.getElementById('retryWrongBtn');
+  if (wrongCount > 0) btn.style.display = '';
+  else btn.style.display = 'none';
+}
+
+function retryWrong() {
+  if (wrongSet.size === 0) return;
+  queue = [...wrongSet];
+  wrongSet.clear();
+  qPos = 0;
+  correctCount = 0;
+  show('screen-quiz');
+  renderCard();
+}
+
+function restart() {
+  if (cards.length === 0) { show('screen-edit'); return; }
+  startQuiz();
+}
+
+function backToEdit() {
+  show('screen-edit');
+}
+</script>
+</body>
+</html>
